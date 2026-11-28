@@ -21,16 +21,22 @@ x_pos = X0
 # helper functions
 cosd = lambda theta: math.cos(np.deg2rad(theta))
 sind = lambda theta: math.sin(np.deg2rad(theta))
-R = lambda velocity: 0.5 * DRAG_COEFFICIENT * AIR_DENSITY * CROSS_SECTION * velocity * BALL_SPEED
+R = lambda velocity, speed: 0.5 * DRAG_COEFFICIENT * AIR_DENSITY * CROSS_SECTION * velocity * speed
 
 Vx = BALL_SPEED * cosd(LAUNCH_ANGLE)
 Vy = BALL_SPEED * sind(LAUNCH_ANGLE)
 
-dt = 0
+t = 0
+dt = 0.001
 
+x_positions = []
+y_positions = []
+
+# Loop that opdates position, acceleration, and velocity
 while y_pos >= 0:
-    Ax = - R(Vx) / MASS
-    Ay = (MASS * GRAVITY - R(Vy)) / MASS
+    speed = np.hypot(Vx, Vy)
+    Ax = - R(Vx, speed) / MASS
+    Ay = (MASS * GRAVITY - R(Vy, speed)) / MASS
 
     x_pos = x_pos + Vx * dt + 0.5 * Ax * dt**2
     y_pos = y_pos + Vy * dt + 0.5 * Ay * dt**2
@@ -38,7 +44,18 @@ while y_pos >= 0:
     Vx = Vx + Ax * dt
     Vy = Vy + Ay * dt
 
-    print(f"Y_pos: {y_pos}")
-    print(f"X_pos: {x_pos}")
+    # print(f"Y_pos: {y_pos}")
+    # print(f"X_pos: {x_pos}")
 
-    dt += 0.0001
+    x_positions.append(x_pos)
+    y_positions.append(y_pos)
+
+    t += dt
+
+print(f"Apex: {max(y_positions) * METERS_TO_YARDS} yards")
+print(f"Carry: {max(x_positions) * METERS_TO_YARDS} yards")
+
+plt.plot(np.array(x_positions) * METERS_TO_YARDS, np.array(y_positions) * METERS_TO_YARDS, "r--")
+plt.xlabel("distance (yd)"); plt.ylabel("height (yd)")
+plt.title("Golf ball simulation no dimples with drag")
+plt.show()
