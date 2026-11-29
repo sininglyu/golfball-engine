@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import math
 
-# including drag now
+# including drag and magnus force now (ball dimples)
 
 # constant values 
 GRAVITY = -9.81               # m/s^2
@@ -46,6 +46,7 @@ y_positions = []
 while y_pos >= 0:
     speed = np.hypot(Vx, Vy)
     lift = F(Vx, Vy, speed)
+    
     Ax = (- R(Vx, speed) + lift[0])/ MASS
     Ay = (MASS * GRAVITY - R(Vy, speed) + lift[1]) / MASS
 
@@ -54,9 +55,6 @@ while y_pos >= 0:
     
     Vx = Vx + Ax * dt
     Vy = Vy + Ay * dt
-
-    # print(f"Y_pos: {y_pos}")
-    # print(f"X_pos: {x_pos}")
 
     x_positions.append(x_pos)
     y_positions.append(y_pos)
