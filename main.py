@@ -1,6 +1,5 @@
-import matplotlib.pyplot as plt
-import numpy as np
-from Ball import Ball, METERS_TO_YARDS
+from Ball import Ball
+from animate import animate
 
 shots = {
     "no air":      Ball(175, 12, drag=False, lift=False),
@@ -9,12 +8,11 @@ shots = {
 }
 
 for name, ball in shots.items():
-    ball.simulate()
+    ball.simulate(dt=0.001)
     print(f"{name:12}  carry {ball.carry_yards:5.0f} yd  "
           f"apex {ball.apex_yards:4.1f} yd  time {ball.flight_time:.2f} s")
-    plt.plot(np.array(ball.xs) * METERS_TO_YARDS,
-             np.array(ball.ys) * METERS_TO_YARDS, label=name)
 
-plt.xlabel("distance (yd)"); plt.ylabel("height (yd)")
-plt.legend(); plt.axis("equal")
-plt.show()
+animate(shots)                          # side by side
+# animate(shots, side_by_side=False)    # all on one plot
+# animate(shots, speed=0.5)             # slow motion
+# animate(shots, save="flight.gif")     # also save a GIF (needs pillow)

@@ -1,14 +1,12 @@
-import numpy as np
 import math
+
+# TODO: Spin Decay
 
 # constant values 
 GRAVITY = -9.81               # m/s^2
-Y0 = 0
-X0 = 0
 MPH_TO_MS = 0.44704
 RPM_TO_RADS = 1/60 * 2 * math.pi
 METERS_TO_YARDS = 1 / 0.9144
-LIFT_COEFFICIENT = 0.2
 AIR_DENSITY = 1.225           # kg/m^3
 
 class Ball:
@@ -18,16 +16,17 @@ class Ball:
     RADIUS = 0.02134
 
     def __init__(self, speed_mph, launch_deg, spin_rpm=0, 
-                 drag_coefficient=0.25, drag=True, lift=True):
+                 drag_coefficient=0.22, drag=True, lift=True):
         speed = speed_mph * MPH_TO_MS
         angle = math.radians(launch_deg)
         
         self.vx = speed * math.cos(angle)
-        self.vy = speed * math.cos(angle)
+        self.vy = speed * math.sin(angle)
         self.spin = spin_rpm * RPM_TO_RADS
         self.drag_coefficient = drag_coefficient
         self.use_drag = drag
         self.use_lift = lift
+        self.k = 0.5 * AIR_DENSITY * self.CROSS_SECTION / self.MASS
 
         # trajectory, filled in by simulate()
         self.xs, self.ys, self.ts = [0.0], [0.0], [0.0]
@@ -42,23 +41,23 @@ class Ball:
         ax = 0
         ay = GRAVITY
         speed = math.hypot(vx, vy)
-        k = 0.5 * AIR_DENSITY * self.CROSS_SECTION / self.MASS
+        
 
         if self.use_drag:
-            ax -= k * self.drag_coefficient * speed * vx
-            ay -= k * self.drag_coefficient * speed * vy
+            ax -= self.k * self.drag_coefficient * speed * vx
+            ay -= self.k * self.drag_coefficient * speed * vy
 
         if self.use_lift and self.spin != 0:
             CL = self.lift_coefficient(speed)
-            # corss product 
-            ax += k * CL * speed * -vy
-            ay += k * CL * speed * vx
+            # cross product 
+            ax += self.k * CL * speed * -vy
+            ay += self.k * CL * speed * vx
 
         return ax, ay
 
     def simulate(self, dt=0.001):
         x = y = t = 0.0
-        vx, vy = self.vy, self.vy
+        vx, vy = self.vx, self.vy
 
         while y >= 0:
             ax, ay = self.get_acceleration(vx, vy)
