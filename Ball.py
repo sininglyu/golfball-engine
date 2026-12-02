@@ -1,35 +1,59 @@
 import math
+import numpy as np
 
-# TODO: Spin Decay
+# Coordinates (all in meters):
+#   x = downrange (toward the target)
+#   y = up
+#   z = sideways (+z is right of the target line, as seen from behind the ball)
 
-# constant values 
-GRAVITY = -9.81               # m/s^2
+# constant values
+GRAVITY = np.array([0.0, -9.81, 0.0])   # m/s^2
 MPH_TO_MS = 0.44704
 RPM_TO_RADS = 1/60 * 2 * math.pi
 METERS_TO_YARDS = 1 / 0.9144
-AIR_DENSITY = 1.225           # kg/m^3
+AIR_DENSITY = 1.225                     # kg/m^3
+
 
 class Ball:
     # golf ball properties
     MASS = 0.04593                # kg
     CROSS_SECTION = 0.00143       # m^2
-    RADIUS = 0.02134
+    RADIUS = 0.02134              # m
 
-    def __init__(self, speed_mph, launch_deg, spin_rpm=0, 
-                 drag_coefficient=0.22, drag=True, lift=True):
+    def __init__(self, speed_mph, launch_deg, spin_rpm=0, spin_axis_deg=0,
+                 aim_deg=0, drag_coefficient=0.22, drag=True, lift=True):
+        """
+        speed_mph:     ball speed off the club
+        launch_deg:    vertical launch angle (up from the ground)
+        spin_rpm:      total spin rate
+        spin_axis_deg: tilt of the spin axis. 0 = pure backspin,
+                       + curves right (fade/slice), - curves left (draw/hook)
+        aim_deg:       horizontal start direction. 0 = at the target, + = right
+        """
         speed = speed_mph * MPH_TO_MS
-        angle = math.radians(launch_deg)
-        
-        self.vx = speed * math.cos(angle)
-        self.vy = speed * math.sin(angle)
+        launch = math.radians(launch_deg)
+        aim = math.radians(aim_deg)
+        tilt = math.radians(spin_axis_deg)
+
+        self.velocity = speed * np.array([
+            math.cos(launch) * math.cos(aim),
+            math.sin(launch),
+            math.cos(launch) * math.sin(aim),
+        ])
+
+        # Unit vector the ball spins around. Pure backspin points along +z
+        # (so spin x velocity points up). Tilting it about the direction of
+        # travel tips part of the lift sideways, which curves the ball.
+        self.spin_axis = np.array([0.0, -math.sin(tilt), math.cos(tilt)])
         self.spin = spin_rpm * RPM_TO_RADS
+
         self.drag_coefficient = drag_coefficient
         self.use_drag = drag
         self.use_lift = lift
         self.k = 0.5 * AIR_DENSITY * self.CROSS_SECTION / self.MASS
 
         # trajectory, filled in by simulate()
-        self.xs, self.ys, self.ts = [0.0], [0.0], [0.0]
+        self.xs, self.ys, self.zs, self.ts = [0.0], [0.0], [0.0], [0.0]
 
     def lift_coefficient(self, speed):
         spin_ratio = self.RADIUS * self.spin / speed
@@ -37,46 +61,54 @@ class Ball:
             return 1.5 * spin_ratio
         return 0.09 + 0.6 * spin_ratio
 
-    def get_acceleration(self, vx, vy):
-        ax = 0
-        ay = GRAVITY
-        speed = math.hypot(vx, vy)
-        
+    def get_acceleration(self, velocity):
+        acceleration = GRAVITY.copy()
+        speed = np.linalg.norm(velocity)
 
         if self.use_drag:
-            ax -= self.k * self.drag_coefficient * speed * vx
-            ay -= self.k * self.drag_coefficient * speed * vy
+            # opposite the velocity
+            acceleration -= self.k * self.drag_coefficient * speed * velocity
 
         if self.use_lift and self.spin != 0:
-            CL = self.lift_coefficient(speed)
-            # cross product 
-            ax += self.k * CL * speed * -vy
-            ay += self.k * CL * speed * vx
+            # perpendicular to both the spin axis and the velocity
+            cross = np.cross(self.spin_axis, velocity)
+            norm = np.linalg.norm(cross)
+            if norm > 0:
+                CL = self.lift_coefficient(speed)
+                acceleration += self.k * CL * speed**2 * cross / norm
 
-        return ax, ay
+        return acceleration
 
     def simulate(self, dt=0.001):
-        x = y = t = 0.0
-        vx, vy = self.vx, self.vy
+        # start fresh so simulating twice doesn't append a second flight
+        self.xs, self.ys, self.zs, self.ts = [0.0], [0.0], [0.0], [0.0]
 
-        while y >= 0:
-            ax, ay = self.get_acceleration(vx, vy)
-            x += vx * dt + 0.5 * ax * dt**2
-            y += vy * dt + 0.5 * ay * dt**2
+        position = np.zeros(3)
+        velocity = self.velocity.copy()
+        t = 0.0
 
-            vx += ax * dt
-            vy += ay * dt
+        while position[1] >= 0:
+            acceleration = self.get_acceleration(velocity)
+            position += velocity * dt + 0.5 * acceleration * dt**2
+            velocity += acceleration * dt
             t += dt
 
-            self.xs.append(x)
-            self.ys.append(y)
+            self.xs.append(position[0])
+            self.ys.append(position[1])
+            self.zs.append(position[2])
             self.ts.append(t)
 
         return self
 
     @property
     def carry_yards(self):
-        return self.xs[-1] * METERS_TO_YARDS
+        """straight-line ground distance from the tee to where it landed"""
+        return math.hypot(self.xs[-1], self.zs[-1]) * METERS_TO_YARDS
+
+    @property
+    def offline_yards(self):
+        """how far left (-) or right (+) of the target line it landed"""
+        return self.zs[-1] * METERS_TO_YARDS
 
     @property
     def apex_yards(self):
