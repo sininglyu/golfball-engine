@@ -9,6 +9,9 @@ from Ball import Ball, METERS_TO_YARDS
 
 DT = 0.005   # 5x faster than the default 0.001, carry changes by only ~0.1 yd
 
+# fixed view limits in yards, so the plots don't jump around while dragging
+MAX_DISTANCE, MAX_HEIGHT, MAX_OFFLINE = 350, 60, 60
+
 # (label, min, max, start, step, unit)
 SLIDERS = {
     "speed":  ("Ball speed",  80,   200,  175,  1,     "mph"),
@@ -31,22 +34,22 @@ def fly(values):
     return ball, xs, ys, zs
 
 
-# ---------- figure layout ----------
 fig = plt.figure(figsize=(12, 8))
+
+# ---------- 2D views: side + top-down ----------
 side = fig.add_axes([0.06, 0.52, 0.42, 0.42])   # [left, bottom, width, height]
 top = fig.add_axes([0.55, 0.52, 0.42, 0.42])
 
 side.set_title("Side view")
-side.set_xlim(0, 350); side.set_ylim(0, 60)
+side.set_xlim(0, MAX_DISTANCE); side.set_ylim(0, MAX_HEIGHT)
 side.set_xlabel("distance (yd)"); side.set_ylabel("height (yd)")
 side.axhline(0, color="green", lw=2)
 
 top.set_title("Top-down view")
-top.set_xlim(0, 350); top.set_ylim(-60, 60)
+top.set_xlim(0, MAX_DISTANCE); top.set_ylim(-MAX_OFFLINE, MAX_OFFLINE)
 top.set_xlabel("distance (yd)"); top.set_ylabel("offline (yd)  ← left | right →")
 top.axhline(0, color="k", ls="--", lw=0.8, alpha=0.5)   # target line
 
-# reference shot (faint) and current shot (solid)
 ref_side, = side.plot([], [], color="gray", alpha=0.5, lw=1.5, label="reference")
 ref_top, = top.plot([], [], color="gray", alpha=0.5, lw=1.5)
 cur_side, = side.plot([], [], color="C0", lw=2, label="current")
@@ -54,11 +57,39 @@ cur_top, = top.plot([], [], color="C0", lw=2)
 land_top, = top.plot([], [], "o", color="C0", ms=6)     # landing spot
 ball_side, = side.plot([], [], "o", color="C0", ms=8)   # moving ball during playback
 ball_top, = top.plot([], [], "o", color="C0", ms=8)
-clock = side.text(0.98, 0.95, "", transform=side.transAxes, ha="right", va="top")
 side.legend(loc="upper left")
 
-results = fig.text(0.5, 0.445, "", ha="center", fontsize=12, family="monospace")
-ref_results = fig.text(0.5, 0.415, "", ha="center", fontsize=10,
+# ---------- 3D view (hidden until toggled) ----------
+# Ball uses y = up, z = sideways; matplotlib 3D treats the third axis as up,
+# so everything is drawn as (downrange, offline, height).
+ax3d = fig.add_axes([0.0, 0.49, 1.0, 0.51], projection="3d")
+
+
+def default_camera():
+    """starting 3D view; also used by the Reset camera button"""
+    ax3d.set_xlim(0, MAX_DISTANCE)
+    ax3d.set_ylim(MAX_OFFLINE, -MAX_OFFLINE)    # flipped: right of target shows on the right
+    ax3d.set_zlim(0, MAX_HEIGHT)
+    ax3d.set_box_aspect((2.2, 1, 0.6), zoom=1.5)   # stretched so the curve is visible
+    ax3d.view_init(elev=18, azim=215)            # behind and above the golfer
+
+
+default_camera()
+ax3d.set_xlabel("downrange (yd)"); ax3d.set_ylabel("offline (yd)"); ax3d.set_zlabel("height (yd)")
+gx, gy = np.meshgrid([0, MAX_DISTANCE], [-MAX_OFFLINE, MAX_OFFLINE])
+ax3d.plot_surface(gx, gy, np.zeros_like(gx), color="green", alpha=0.08)   # ground
+ax3d.plot([0, MAX_DISTANCE], [0, 0], [0, 0], "k--", lw=0.8, alpha=0.5)   # target line
+ref_3d, = ax3d.plot([], [], [], color="gray", alpha=0.5, lw=1.5, label="reference")
+cur_3d, = ax3d.plot([], [], [], color="C0", lw=2, label="current")
+shadow_3d, = ax3d.plot([], [], [], color="C0", lw=1, alpha=0.3)   # path on the ground
+land_3d, = ax3d.plot([], [], [], "o", color="C0", ms=6)
+ball_3d, = ax3d.plot([], [], [], "o", color="C0", ms=8)
+ax3d.legend(loc="upper left")
+ax3d.set_visible(False)
+
+clock = fig.text(0.97, 0.965, "", ha="right")    # shared by both modes
+results = fig.text(0.5, 0.43, "", ha="center", fontsize=12, family="monospace")
+ref_results = fig.text(0.5, 0.40, "", ha="center", fontsize=10,
                        family="monospace", color="gray")
 
 # ---------- sliders ----------
@@ -79,17 +110,47 @@ def summary(ball):
             f"Apex {ball.apex_yards:4.1f} yd | Time {ball.flight_time:4.2f} s")
 
 
+# ---------- drawing helpers (always update both 2D and 3D) ----------
 # the latest simulated shot, used by the Play button
 shot = {}
 
 
-def show_full_path():
-    xs, ys, zs = shot["xs"], shot["ys"], shot["zs"]
+def draw_path(n):
+    """draw the first n points of the current shot"""
+    xs, ys, zs = shot["xs"][:n], shot["ys"][:n], shot["zs"][:n]
     cur_side.set_data(xs, ys)
     cur_top.set_data(xs, zs)
-    land_top.set_data([xs[-1]], [zs[-1]])
-    ball_side.set_data([], [])
-    ball_top.set_data([], [])
+    cur_3d.set_data_3d(xs, zs, ys)
+    shadow_3d.set_data_3d(xs, zs, np.zeros_like(xs))
+
+
+def draw_ball(i):
+    """moving ball at point i, or hide it with i=None"""
+    if i is None:
+        for dot in (ball_side, ball_top):
+            dot.set_data([], [])
+        ball_3d.set_data_3d([], [], [])
+        return
+    x, y, z = shot["xs"][i], shot["ys"][i], shot["zs"][i]
+    ball_side.set_data([x], [y])
+    ball_top.set_data([x], [z])
+    ball_3d.set_data_3d([x], [z], [y])
+
+
+def draw_landing(show):
+    if show:
+        x, z = shot["xs"][-1], shot["zs"][-1]
+        land_top.set_data([x], [z])
+        land_3d.set_data_3d([x], [z], [0])
+    else:
+        land_top.set_data([], [])
+        land_3d.set_data_3d([], [], [])
+
+
+def show_full_path():
+    draw_path(len(shot["xs"]))
+    draw_ball(None)
+    draw_landing(True)
     clock.set_text("")
 
 
@@ -124,13 +185,11 @@ def tick(t=None):
     """draw the ball at time t (seconds since Play was pressed)"""
     if t is None:
         t = time.perf_counter() - playback["start"]
-    xs, ys, zs, ts = shot["xs"], shot["ys"], shot["zs"], shot["ts"]
+    ts = shot["ts"]
     i = min(np.searchsorted(ts, t), len(ts) - 1)
 
-    cur_side.set_data(xs[:i + 1], ys[:i + 1])
-    cur_top.set_data(xs[:i + 1], zs[:i + 1])
-    ball_side.set_data([xs[i]], [ys[i]])
-    ball_top.set_data([xs[i]], [zs[i]])
+    draw_path(i + 1)
+    draw_ball(i)
     clock.set_text(f"t = {min(t, ts[-1]):.2f} s")
 
     if i == len(ts) - 1:                           # landed
@@ -144,22 +203,35 @@ timer.add_callback(tick)
 
 def play(_):
     stop_playback()
-    land_top.set_data([], [])
+    draw_landing(False)
     playback["start"] = time.perf_counter()
     timer.start()
 
 
 # ---------- buttons ----------
 play_button = Button(fig.add_axes([0.82, 0.32, 0.13, 0.05]), "▶ Play")
-ref_button = Button(fig.add_axes([0.82, 0.25, 0.13, 0.05]), "Set reference")
+ref_button = Button(fig.add_axes([0.82, 0.25, 0.063, 0.05]), "Set ref")
+clear_ref_button = Button(fig.add_axes([0.887, 0.25, 0.063, 0.05]), "Clear ref")
 reset_button = Button(fig.add_axes([0.82, 0.18, 0.13, 0.05]), "Reset")
+view_button = Button(fig.add_axes([0.82, 0.11, 0.13, 0.05]), "3D view")
+camera_button = Button(fig.add_axes([0.82, 0.04, 0.13, 0.05]), "Reset camera")
+camera_button.ax.set_visible(False)              # only shown in 3D mode
 
 
 def set_reference(_):
     ball, xs, ys, zs = fly(current_values())
     ref_side.set_data(xs, ys)
     ref_top.set_data(xs, zs)
+    ref_3d.set_data_3d(xs, zs, ys)
     ref_results.set_text("reference: " + summary(ball))
+    fig.canvas.draw_idle()
+
+
+def clear_reference(_):
+    ref_side.set_data([], [])
+    ref_top.set_data([], [])
+    ref_3d.set_data_3d([], [], [])
+    ref_results.set_text("")
     fig.canvas.draw_idle()
 
 
@@ -168,9 +240,27 @@ def reset(_):
         s.reset()   # each reset triggers update()
 
 
+def toggle_view(_):
+    three_d = not ax3d.get_visible()
+    ax3d.set_visible(three_d)
+    side.set_visible(not three_d)
+    top.set_visible(not three_d)
+    camera_button.ax.set_visible(three_d)
+    view_button.label.set_text("2D view" if three_d else "3D view")
+    fig.canvas.draw_idle()
+
+
+def reset_camera(_):
+    default_camera()
+    fig.canvas.draw_idle()
+
+
 play_button.on_clicked(play)
 ref_button.on_clicked(set_reference)
+clear_ref_button.on_clicked(clear_reference)
 reset_button.on_clicked(reset)
+view_button.on_clicked(toggle_view)
+camera_button.on_clicked(reset_camera)
 
 update()
 plt.show()
