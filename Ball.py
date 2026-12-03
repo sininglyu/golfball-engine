@@ -12,6 +12,7 @@ MPH_TO_MS = 0.44704
 RPM_TO_RADS = 1/60 * 2 * math.pi
 METERS_TO_YARDS = 1 / 0.9144
 AIR_DENSITY = 1.225                     # kg/m^3
+SPIN_DECAY_TIME = 25                    # s, spin falls ~4% per second
 
 
 class Ball:
@@ -55,13 +56,13 @@ class Ball:
         # trajectory, filled in by simulate()
         self.xs, self.ys, self.zs, self.ts = [0.0], [0.0], [0.0], [0.0]
 
-    def lift_coefficient(self, speed):
-        spin_ratio = self.RADIUS * self.spin / speed
+    def lift_coefficient(self, speed, spin):
+        spin_ratio = self.RADIUS * spin / speed
         if spin_ratio <= 0.1:
             return 1.5 * spin_ratio
         return 0.09 + 0.6 * spin_ratio
 
-    def get_acceleration(self, velocity):
+    def get_acceleration(self, velocity, spin):
         acceleration = GRAVITY.copy()
         speed = np.linalg.norm(velocity)
 
@@ -69,12 +70,12 @@ class Ball:
             # opposite the velocity
             acceleration -= self.k * self.drag_coefficient * speed * velocity
 
-        if self.use_lift and self.spin != 0:
+        if self.use_lift and spin != 0:
             # perpendicular to both the spin axis and the velocity
             cross = np.cross(self.spin_axis, velocity)
             norm = np.linalg.norm(cross)
             if norm > 0:
-                CL = self.lift_coefficient(speed)
+                CL = self.lift_coefficient(speed, spin)
                 acceleration += self.k * CL * speed**2 * cross / norm
 
         return acceleration
@@ -85,13 +86,15 @@ class Ball:
 
         position = np.zeros(3)
         velocity = self.velocity.copy()
+        spin = self.spin          # local copy, so self.spin stays the launch spin
         t = 0.0
 
         while position[1] >= 0:
-            acceleration = self.get_acceleration(velocity)
+            acceleration = self.get_acceleration(velocity, spin)
             position += velocity * dt + 0.5 * acceleration * dt**2
             velocity += acceleration * dt
             t += dt
+            spin *= math.exp(-dt / SPIN_DECAY_TIME)   # one step's worth of decay
 
             self.xs.append(position[0])
             self.ys.append(position[1])
