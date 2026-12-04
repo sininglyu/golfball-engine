@@ -14,6 +14,12 @@ METERS_TO_YARDS = 1 / 0.9144
 AIR_DENSITY = 1.225                     # kg/m^3
 SPIN_DECAY_TIME = 25                    # s, spin falls ~4% per second
 
+# Aerodynamic fits, tuned so tour-average driver, 7-iron and pitching wedge
+# shots land within a few yards of real launch-monitor carry and apex.
+LIFT_MAX = 0.30                         # lift coefficient levels off here
+LIFT_SPIN_SCALE = 0.12                  # spin ratio where lift reaches ~63% of LIFT_MAX
+DRAG_SPIN_FACTOR = 0.25                 # extra drag coefficient per unit of spin ratio
+
 
 class Ball:
     # golf ball properties
@@ -22,7 +28,7 @@ class Ball:
     RADIUS = 0.02134              # m
 
     def __init__(self, speed_mph, launch_deg, spin_rpm=0, spin_axis_deg=0,
-                 aim_deg=0, drag_coefficient=0.22, drag=True, lift=True):
+                 aim_deg=0, drag_coefficient=0.20, drag=True, lift=True):
         """
         speed_mph:     ball speed off the club
         launch_deg:    vertical launch angle (up from the ground)
@@ -30,6 +36,7 @@ class Ball:
         spin_axis_deg: tilt of the spin axis. 0 = pure backspin,
                        + curves right (fade/slice), - curves left (draw/hook)
         aim_deg:       horizontal start direction. 0 = at the target, + = right
+        drag_coefficient: drag of a non-spinning ball; spin adds to it
         """
         speed = speed_mph * MPH_TO_MS
         launch = math.radians(launch_deg)
@@ -56,19 +63,26 @@ class Ball:
         # trajectory, filled in by simulate()
         self.xs, self.ys, self.zs, self.ts = [0.0], [0.0], [0.0], [0.0]
 
+    def spin_ratio(self, speed, spin):
+        """how fast the ball's surface spins compared to how fast it's moving"""
+        return self.RADIUS * spin / speed
+
     def lift_coefficient(self, speed, spin):
-        spin_ratio = self.RADIUS * spin / speed
-        if spin_ratio <= 0.1:
-            return 1.5 * spin_ratio
-        return 0.09 + 0.6 * spin_ratio
+        """rises quickly with spin, then levels off at LIFT_MAX"""
+        return LIFT_MAX * (1 - math.exp(-self.spin_ratio(speed, spin) / LIFT_SPIN_SCALE))
+
+    def drag_coefficient_at(self, speed, spin):
+        """drag grows with spin, which matters most for high-spin wedges"""
+        return self.drag_coefficient + DRAG_SPIN_FACTOR * self.spin_ratio(speed, spin)
 
     def get_acceleration(self, velocity, spin):
         acceleration = GRAVITY.copy()
         speed = np.linalg.norm(velocity)
 
         if self.use_drag:
-            # opposite the velocity
-            acceleration -= self.k * self.drag_coefficient * speed * velocity
+            # opposite the velocity, stronger when the ball spins faster
+            CD = self.drag_coefficient_at(speed, spin)
+            acceleration -= self.k * CD * speed * velocity
 
         if self.use_lift and spin != 0:
             # perpendicular to both the spin axis and the velocity
@@ -120,3 +134,11 @@ class Ball:
     @property
     def flight_time(self):
         return self.ts[-1]
+
+    @property
+    def land_angle(self):
+        """how steeply the ball comes down, in degrees above the ground"""
+        dx = self.xs[-1] - self.xs[-2]
+        dy = self.ys[-1] - self.ys[-2]
+        dz = self.zs[-1] - self.zs[-2]
+        return math.degrees(math.atan2(-dy, math.hypot(dx, dz)))

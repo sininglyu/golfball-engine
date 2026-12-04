@@ -1,8 +1,9 @@
 import time
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.widgets import Slider, Button
+from matplotlib.widgets import Slider, Button, RadioButtons
 from Ball import Ball, METERS_TO_YARDS
+from trackman import TRACKMAN
 
 # Interactive shot lab: drag the sliders and the flight redraws.
 # Run with:  python3.14 sliders.py
@@ -16,10 +17,10 @@ MAX_DISTANCE, MAX_HEIGHT, MAX_OFFLINE = 350, 60, 60
 SLIDERS = {
     "speed":  ("Ball speed",  80,   200,  175,  1,     "mph"),
     "launch": ("Launch",      0,    30,   12,   0.5,   "°"),
-    "spin":   ("Spin",        0,    8000, 2500, 50,    "rpm"),
+    "spin":   ("Spin",        0,    10000, 2500, 50,   "rpm"),
     "axis":   ("Spin axis",   -30,  30,   0,    1,     "°"),
     "aim":    ("Aim",         -10,  10,   0,    0.5,   "°"),
-    "drag":   ("Drag coeff.", 0.15, 0.35, 0.22, 0.005, ""),
+    "drag":   ("Drag coeff.", 0.15, 0.35, 0.20, 0.005, ""),
 }
 
 
@@ -57,7 +58,6 @@ cur_top, = top.plot([], [], color="C0", lw=2)
 land_top, = top.plot([], [], "o", color="C0", ms=6)     # landing spot
 ball_side, = side.plot([], [], "o", color="C0", ms=8)   # moving ball during playback
 ball_top, = top.plot([], [], "o", color="C0", ms=8)
-side.legend(loc="upper left")
 
 # ---------- 3D view (hidden until toggled) ----------
 # Ball uses y = up, z = sideways; matplotlib 3D treats the third axis as up,
@@ -84,18 +84,27 @@ cur_3d, = ax3d.plot([], [], [], color="C0", lw=2, label="current")
 shadow_3d, = ax3d.plot([], [], [], color="C0", lw=1, alpha=0.3)   # path on the ground
 land_3d, = ax3d.plot([], [], [], "o", color="C0", ms=6)
 ball_3d, = ax3d.plot([], [], [], "o", color="C0", ms=8)
-ax3d.legend(loc="upper left")
 ax3d.set_visible(False)
 
 clock = fig.text(0.97, 0.965, "", ha="right")    # shared by both modes
-results = fig.text(0.5, 0.43, "", ha="center", fontsize=12, family="monospace")
-ref_results = fig.text(0.5, 0.40, "", ha="center", fontsize=10,
+results = fig.text(0.5, 0.435, "", ha="center", fontsize=12, family="monospace")
+ref_results = fig.text(0.5, 0.405, "", ha="center", fontsize=10,
                        family="monospace", color="gray")
+tm_results = fig.text(0.5, 0.375, "", ha="center", fontsize=10,
+                      family="monospace", color="C3")
+
+# TrackMan target: an X at its carry distance and a dashed line at its apex height
+tm_side_carry, = side.plot([], [], "x", color="C3", ms=10, mew=2.5, label="TrackMan")
+tm_side_apex = side.axhline(np.nan, color="C3", ls=":", lw=1)
+tm_top_carry, = top.plot([], [], "x", color="C3", ms=10, mew=2.5)
+tm_3d_carry, = ax3d.plot([], [], [], "x", color="C3", ms=10, mew=2.5, label="TrackMan")
+side.legend(loc="upper left")
+ax3d.legend(loc="upper left")
 
 # ---------- sliders ----------
 sliders = {}
 for row, (key, (label, lo, hi, start, step, unit)) in enumerate(SLIDERS.items()):
-    ax = fig.add_axes([0.15, 0.34 - row * 0.045, 0.5, 0.03])
+    ax = fig.add_axes([0.15, 0.31 - row * 0.045, 0.42, 0.03])
     s = Slider(ax, label, lo, hi, valinit=start, valstep=step)
     s.valtext.set_text(f"{start:g} {unit}")
     sliders[key] = s
@@ -107,7 +116,8 @@ def current_values():
 
 def summary(ball):
     return (f"Carry {ball.carry_yards:5.1f} yd | Offline {ball.offline_yards:+5.1f} yd | "
-            f"Apex {ball.apex_yards:4.1f} yd | Time {ball.flight_time:4.2f} s")
+            f"Apex {ball.apex_yards:4.1f} yd | Land {ball.land_angle:2.0f}° | "
+            f"Time {ball.flight_time:4.2f} s")
 
 
 # ---------- drawing helpers (always update both 2D and 3D) ----------
@@ -160,6 +170,7 @@ def update(_=None):
     shot.update(xs=xs, ys=ys, zs=zs, ts=np.array(ball.ts))
     show_full_path()
     results.set_text(summary(ball))
+    show_trackman(ball)
     for key, s in sliders.items():                 # show units next to values
         s.valtext.set_text(f"{s.val:g} {SLIDERS[key][5]}")
     fig.canvas.draw_idle()
@@ -167,6 +178,55 @@ def update(_=None):
 
 for s in sliders.values():
     s.on_changed(update)
+
+# ---------- TrackMan comparison ----------
+trackman = {"club": None}
+
+
+def show_trackman(ball):
+    """compare the simulated shot with the selected club's TrackMan average"""
+    club = trackman["club"]
+    if club is None:
+        tm_results.set_text("")
+        return
+    tm = TRACKMAN[club]
+    matches = (sliders["speed"].val == tm["speed"] and sliders["launch"].val == tm["launch"]
+               and sliders["spin"].val == tm["spin"])
+    note = "" if matches else "  (launch edited)"
+    tm_results.set_text(
+        f"TrackMan {club}: Carry {tm['carry']} ({ball.carry_yards - tm['carry']:+.0f}) | "
+        f"Apex {tm['apex']} ({ball.apex_yards - tm['apex']:+.0f}) | "
+        f"Launch {tm['launch']:g}° ({sliders['launch'].val - tm['launch']:+.1f}°)" + note)
+
+
+def pick_club(label):
+    if label == "Off":
+        trackman["club"] = None
+        tm_side_carry.set_data([], [])
+        tm_side_apex.set_ydata([np.nan, np.nan])
+        tm_top_carry.set_data([], [])
+        tm_3d_carry.set_data_3d([], [], [])
+        update()
+        return
+    tm = TRACKMAN[label]
+    trackman["club"] = label
+    tm_side_carry.set_data([tm["carry"]], [0])
+    tm_side_apex.set_ydata([tm["apex"], tm["apex"]])
+    tm_top_carry.set_data([tm["carry"]], [0])
+    tm_3d_carry.set_data_3d([tm["carry"]], [0], [0])
+    # load the club's launch conditions (straight shot, default drag)
+    for key, value in (("speed", tm["speed"]), ("launch", tm["launch"]), ("spin", tm["spin"]),
+                       ("axis", 0), ("aim", 0), ("drag", SLIDERS["drag"][3])):
+        sliders[key].set_val(value)                # each change re-runs update()
+    update()
+
+
+club_picker = RadioButtons(fig.add_axes([0.685, 0.03, 0.115, 0.30]),
+                           ["Off"] + list(TRACKMAN), active=0)
+club_picker.ax.set_title("TrackMan", fontsize=10)
+for text in club_picker.labels:
+    text.set_fontsize(8)
+club_picker.on_clicked(pick_club)
 
 # ---------- playback ----------
 # One timer, created once and kept for the whole session (also avoids the

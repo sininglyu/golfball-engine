@@ -5,7 +5,7 @@ from animate_3d import animate_3d
 shots = {
     "no air":      Ball(175, 12, drag=False, lift=False),
     "drag only":   Ball(175, 12, lift=False),
-    "drag + spin": Ball(175, 12, spin_rpm=2500, spin_axis_deg=-5, aim_deg=2),
+    "drag + spin": Ball(175, 12, spin_rpm=5000, spin_axis_deg=-10, aim_deg=2),
 }
 
 for name, ball in shots.items():
